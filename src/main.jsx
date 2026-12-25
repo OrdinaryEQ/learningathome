@@ -1,91 +1,388 @@
-import React,{useEffect,useState} from 'react'
-import {createRoot} from 'react-dom/client'
-import {createClient} from '@supabase/supabase-js'
+import React, { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { createClient } from '@supabase/supabase-js'
 import './style.css'
-const sb=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY,{auth:{flowType:'pkce'}})
-const must=({data,error})=>{if(error)throw error;return data}
-let pending
-async function guest(){
- if(must(await sb.auth.getSession()).session)return
- pending??=sb.auth.signInAnonymously().then(must).finally(()=>pending=null)
- await pending
-}
-const rpc=async(f,a)=>{await guest();return must(await sb.rpc(f,a))}
 
-function useRun(){
- const [busy,setBusy]=useState(false),[error,setError]=useState('')
- const run=async fn=>{setBusy(true);setError('');try{await fn()}catch(e){setError(e.message)}setBusy(false)}
- return {busy,error,run}
-}
-function Answer({q,busy,onSubmit}){
- const [v,setV]=useState('')
- return <form onSubmit={e=>{e.preventDefault();onSubmit(v)}}>
-  <fieldset disabled={busy}><legend>{q.prompt}</legend>
-  {q.options?q.options.map(o=><label key={o}><input type="radio" name={q.id} required onChange={()=>setV(o)}/> {o}</label>)
-   :<input aria-label="Your answer" required value={v} onChange={e=>setV(e.target.value)}/>}
-  <button>Check answer</button></fieldset></form>
-}
-const Feedback=({r})=><div role="status" className={r.correct?'ok':'no'}><b>{r.correct?'✓ Correct':'✗ Incorrect. The answer is '+r.answer}</b><p>{r.explanation}</p></div>
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+const sb = supabaseUrl && supabaseAnonKey
+  ? createClient(supabaseUrl, supabaseAnonKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+  : null
 
-function Practice({topic}){
- const [list,setList]=useState([]),[i,setI]=useState(0),[r,setR]=useState(),{busy,error,run}=useRun()
- const q=list[i%list.length]
- return <section><h2>Practice</h2><p>Practice never changes your mastery score.</p>
-  {!q?<button disabled={busy} onClick={()=>run(async()=>{const d=must(await sb.from('questions').select('*').eq('topic_id',topic).eq('pool','practice'));if(!d.length)throw Error('No practice questions yet.');setList(d)})}>Start practice</button>
-  :<>{<Answer key={i} q={q} busy={busy||!!r} onSubmit={v=>run(async()=>setR(await rpc('check_practice',{p_question:q.id,p_answer:v})))}/>}
-   {r&&<><Feedback r={r}/><button onClick={()=>{setR();setI(i+1)}}>Next question</button></>}</>}
-  {error&&<p role="alert">{error}</p>}</section>
+const client = () => {
+  if (!sb) throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env file.')
+  return sb
 }
 
-function Assessment({topic}){
- const [mastery,setM]=useState(0),[state,setState]=useState(),[r,setR]=useState(),[n,setN]=useState(0),{busy,error,run}=useRun()
- useEffect(()=>{sb.from('user_topic_mastery').select('mastery_score').eq('topic_id',topic).maybeSingle().then(({data})=>setM(data?.mastery_score??0))},[topic])
- const s=state?.session,active=s?.status==='active'
- const load=()=>run(async()=>{const d=await rpc('start_assessment',{p_topic:topic});setState(d);setM(d.session.ending_mastery);setR();setN(n+1)})
- return <section><h2>Adaptive assessment</h2>
-  <label>Mastery {mastery}%<progress max="100" value={mastery}/></label>
-  {!s&&<button disabled={busy} onClick={load}>Start or resume assessment</button>}
-  {s&&r&&<Feedback r={r}/>}
-  {active&&!r&&state.question&&<Answer key={n} q={state.question} busy={busy} onSubmit={v=>run(async()=>{
-    const d=await rpc('submit_answer',{p_session:s.id,p_question:state.question.id,p_answer:v});setState(d);setR(d.result);setM(d.result.mastery)})}/>}
-  {active&&r&&<button onClick={()=>{setR();setN(n+1)}}>Next question</button>}
-  {active&&<button className="quiet" disabled={busy} onClick={()=>run(async()=>{setState(await rpc('stop_assessment',{p_session:s.id}));setR()})}>Stop assessment</button>}
-  {s&&!active&&<div><h3>{s.status==='completed'?'Topic mastered':'Assessment stopped'}</h3>
-   <p>{s.correct_answers} of {s.questions_answered} correct ({s.questions_answered?Math.round(100*s.correct_answers/s.questions_answered):0}%). Mastery went from {s.starting_mastery}% to {s.ending_mastery}%.</p></div>}
-  {error&&<p role="alert">{error} Your answer may not be confirmed. <button onClick={load}>Reload assessment</button></p>}
-  <button className="quiet" disabled={busy} onClick={()=>confirm('Reset mastery for this topic to 0?')&&run(async()=>{await rpc('reset_mastery',{p_topic:topic});setM(0);setState();setR()})}>Reset mastery</button>
- </section>
+const must = ({ data, error }) => {
+  if (error) throw error
+  return data
 }
 
-function Account(){
- const [user,setU]=useState(),[email,setE]=useState(''),[pw,setP]=useState(''),[msg,setMsg]=useState(''),{busy,error,run}=useRun()
- useEffect(()=>{const {data}=sb.auth.onAuthStateChange((_,s)=>setU(s?.user));return()=>data.subscription.unsubscribe()},[])
- const guestUser=!user||user.is_anonymous,go=(p,text)=>run(async()=>{must(await p());setMsg(text)})
- return <section><h1>Account</h1><p>{guestUser?'You are a guest. Progress stays in this browser until you add an email.':user.email}</p>
-  <label>Email<input type="email" value={email} onChange={e=>setE(e.target.value)}/></label>
-  <label>Password<input type="password" value={pw} onChange={e=>setP(e.target.value)}/></label>
-  {guestUser&&<><button disabled={busy} onClick={()=>go(async()=>{await guest();return sb.auth.updateUser({email},{emailRedirectTo:location.origin+location.pathname})},'Check your email to verify, then return and set a password.')}>Save my progress with this email</button>
-  <button className="quiet" disabled={busy} onClick={()=>(!user||confirm('Signing in leaves this guest progress behind. Continue?'))&&go(()=>sb.auth.signInWithPassword({email,password:pw}),'Signed in.')}>Sign in</button></>}
-  {user&&!user.is_anonymous&&<><button disabled={busy} onClick={()=>go(()=>sb.auth.updateUser({password:pw}),'Password saved.')}>Set password</button>
-  <button className="quiet" onClick={()=>go(()=>sb.auth.signOut(),'Signed out.')}>Sign out</button></>}
-  <p role="status">{error||msg}</p></section>
+let guestRequest
+async function guest() {
+  const supabase = client()
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
+  if (data.session) return data.session
+
+  // Reuse one anonymous sign-in request if multiple components initialize together.
+  guestRequest ??= supabase.auth.signInAnonymously()
+    .then(must)
+    .then(({ session }) => session)
+    .finally(() => { guestRequest = undefined })
+  return guestRequest
 }
 
-function App(){
- const [hash,setH]=useState(location.hash),[topics,setT]=useState(),[find,setF]=useState(''),{error,run}=useRun()
- useEffect(()=>{const f=()=>setH(location.hash);addEventListener('hashchange',f)
-  run(async()=>setT(must(await sb.from('topics').select('*,categories(name,subjects(name))'))))
-  return()=>{removeEventListener('hashchange',f)}},[])
- const t=topics?.find(x=>hash==='#/topic/'+x.slug)
- const shown=topics?.filter(x=>[x.name,x.categories.name,x.categories.subjects.name].join(' ').toLowerCase().includes(find.toLowerCase()))
- return <><nav><a href="#/"><img src={import.meta.env.BASE_URL+'logo.svg'} alt=""/>Learn at Home Education</a><a href="#/account">Account</a></nav><main>
-  {hash==='#/account'?<Account/>:t?<article key={t.id}><a href="#/">All topics</a><h1>{t.name}</h1><p>{t.categories.subjects.name}, {t.categories.name}. {t.difficulty}.</p>
-    <div className="lesson">{t.lesson}</div>{t.video_url&&<iframe title="Video explanation" src={t.video_url} allowFullScreen/>}
-    <Practice topic={t.id}/><Assessment topic={t.id}/></article>
-  :<><h1>Learning without limits.</h1><p>Explore subjects, develop new skills, and master concepts at your own pace.</p>
-    <input type="search" aria-label="Search topics" placeholder="Search subjects and topics" value={find} onChange={e=>setF(e.target.value)}/>
-    {error&&<p role="alert">Could not load topics: {error}</p>}{!topics&&!error&&<p>Loading topics…</p>}{shown?.length===0&&<p>No topics found.</p>}
-    {shown?.map(x=><a className="card" key={x.id} href={'#/topic/'+x.slug}><b>{x.name}</b><br/>{x.categories.subjects.name}: {x.description}</a>)}</>}
- </main></>
+async function rpc(name, args) {
+  await guest()
+  return must(await client().rpc(name, args))
 }
-createRoot(document.getElementById('root')).render(<App/>)
+
+function useRun() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (fn) => {
+    setBusy(true)
+    setError('')
+    try {
+      return await fn()
+    } catch (err) {
+      setError(err?.message || 'Something went wrong. Please try again.')
+      return undefined
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { busy, error, setError, run }
+}
+
+function Answer({ question, busy, onSubmit }) {
+  const [value, setValue] = useState('')
+  const options = Array.isArray(question.options) ? question.options : []
+
+  return (
+    <form onSubmit={(event) => { event.preventDefault(); onSubmit(value) }}>
+      <fieldset disabled={busy}>
+        <legend>{question.prompt}</legend>
+        {options.length > 0
+          ? options.map((option) => (
+            <label className="answer-option" key={option}>
+              <input
+                type="radio"
+                name={question.id}
+                value={option}
+                required
+                checked={value === option}
+                onChange={() => setValue(option)}
+              />
+              {option}
+            </label>
+          ))
+          : <label className="answer-input">Your answer
+            <input aria-label="Your answer" required value={value} maxLength={500} onChange={(event) => setValue(event.target.value)} />
+          </label>}
+        <button type="submit" disabled={!value.trim()}>Check answer</button>
+      </fieldset>
+    </form>
+  )
+}
+
+function Feedback({ result }) {
+  if (!result) return null
+  return (
+    <div role="status" aria-live="polite" className={result.correct ? 'feedback ok' : 'feedback no'}>
+      <b>{result.correct ? '✓ Correct' : `✗ Incorrect. The answer is ${result.answer ?? 'not available'}`}</b>
+      {result.explanation && <p>{result.explanation}</p>}
+    </div>
+  )
+}
+
+function Practice({ topicId }) {
+  const [questions, setQuestions] = useState([])
+  const [index, setIndex] = useState(0)
+  const [result, setResult] = useState(null)
+  const { busy, error, run } = useRun()
+  const question = questions.length ? questions[index % questions.length] : null
+
+  async function startPractice() {
+    await run(async () => {
+      const { data, error: queryError } = await client()
+        .from('questions')
+        .select('id,kind,prompt,options,hint')
+        .eq('topic_id', topicId)
+        .eq('pool', 'practice')
+        .order('difficulty', { ascending: true })
+      if (queryError) throw queryError
+      if (!data?.length) throw new Error('No practice questions are available for this topic yet.')
+      setQuestions(data)
+      setIndex(0)
+      setResult(null)
+    })
+  }
+
+  return (
+    <section aria-labelledby="practice-heading">
+      <h2 id="practice-heading">Practice</h2>
+      <p>Practice never changes your mastery score.</p>
+      {!question
+        ? <button type="button" disabled={busy} onClick={startPractice}>Start practice</button>
+        : <>
+          <p>Question {(index % questions.length) + 1} of {questions.length}</p>
+          <Answer
+            key={`${question.id}-${index}`}
+            question={question}
+            busy={busy || Boolean(result)}
+            onSubmit={(answer) => run(async () => {
+              const response = await rpc('check_practice', { p_question: question.id, p_answer: answer })
+              if (!response) throw new Error('This practice question could not be checked. Please reload the practice set.')
+              setResult(response)
+            })}
+          />
+          <Feedback result={result} />
+          {result && <button type="button" disabled={busy} onClick={() => { setResult(null); setIndex((current) => current + 1) }}>Next question</button>}
+        </>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function Assessment({ topicId }) {
+  const [mastery, setMastery] = useState(0)
+  const [state, setState] = useState(null)
+  const [result, setResult] = useState(null)
+  const [questionVersion, setQuestionVersion] = useState(0)
+  const { busy, error, run } = useRun()
+  const session = state?.session
+  const active = session?.status === 'active'
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadMastery() {
+      try {
+        await guest()
+        const { data, error: queryError } = await client()
+          .from('user_topic_mastery')
+          .select('mastery_score')
+          .eq('topic_id', topicId)
+          .maybeSingle()
+        if (queryError) throw queryError
+        if (!cancelled) setMastery(data?.mastery_score ?? 0)
+      } catch (err) {
+        if (!cancelled) setMastery(0)
+        // The assessment RPC will surface configuration/auth errors when the user starts.
+        console.error('Could not load topic mastery:', err)
+      }
+    }
+    loadMastery()
+    return () => { cancelled = true }
+  }, [topicId])
+
+  async function loadAssessment() {
+    await run(async () => {
+      const response = await rpc('start_assessment', { p_topic: topicId })
+      if (!response?.session) throw new Error('The assessment could not be loaded. Please try again.')
+      setState(response)
+      setMastery(response.session.ending_mastery)
+      setResult(null)
+      setQuestionVersion((version) => version + 1)
+    })
+  }
+
+  async function submitAnswer(answer) {
+    await run(async () => {
+      const response = await rpc('submit_answer', {
+        p_session: session.id,
+        p_question: state.question.id,
+        p_answer: answer,
+      })
+      if (!response?.session || !response?.result) throw new Error('The answer could not be confirmed. Reload the assessment before continuing.')
+      setState(response)
+      setResult(response.result)
+      setMastery(response.result.mastery)
+    })
+  }
+
+  async function stopAssessment() {
+    await run(async () => {
+      const response = await rpc('stop_assessment', { p_session: session.id })
+      if (!response?.session) throw new Error('The assessment could not be stopped. Please reload it.')
+      setState(response)
+      setResult(null)
+    })
+  }
+
+  async function resetMastery() {
+    if (!window.confirm('Reset mastery for this topic to 0? This also stops its active assessment.')) return
+    await run(async () => {
+      await rpc('reset_mastery', { p_topic: topicId })
+      setMastery(0)
+      setState(null)
+      setResult(null)
+    })
+  }
+
+  return (
+    <section aria-labelledby="assessment-heading">
+      <h2 id="assessment-heading">Adaptive assessment</h2>
+      <label className="mastery-label">Mastery: {mastery}%
+        <progress max="100" value={mastery} aria-label={`Mastery ${mastery}%`} />
+      </label>
+      {!session && <button type="button" disabled={busy} onClick={loadAssessment}>Start or resume assessment</button>}
+      {result && <Feedback result={result} />}
+      {active && !result && state?.question && (
+        <Answer key={`${state.question.id}-${questionVersion}`} question={state.question} busy={busy} onSubmit={submitAnswer} />
+      )}
+      {active && result && <button type="button" disabled={busy} onClick={() => { setResult(null); setQuestionVersion((version) => version + 1) }}>Next question</button>}
+      {active && <button type="button" className="quiet" disabled={busy} onClick={stopAssessment}>Stop assessment</button>}
+      {session && !active && (
+        <div>
+          <h3>{session.status === 'completed' ? 'Topic mastered!' : 'Assessment stopped'}</h3>
+          <p>{session.correct_answers} of {session.questions_answered} correct ({session.questions_answered ? Math.round(100 * session.correct_answers / session.questions_answered) : 0}%).</p>
+          <p>Mastery went from {session.starting_mastery}% to {session.ending_mastery}%.</p>
+          <button type="button" disabled={busy || session.status === 'completed'} onClick={loadAssessment}>Start a new attempt</button>
+        </div>
+      )}
+      {error && <p role="alert">{error} If the answer may have been submitted, reload the assessment to check its current state. <button type="button" onClick={loadAssessment} disabled={busy}>Reload assessment</button></p>}
+      <button type="button" className="quiet" disabled={busy} onClick={resetMastery}>Reset mastery</button>
+    </section>
+  )
+}
+
+function Account() {
+  const [user, setUser] = useState(null)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState('')
+  const { busy, error, run } = useRun()
+
+  useEffect(() => {
+    if (!sb) return undefined
+    const { data } = sb.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null))
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  const isGuest = !user || user.is_anonymous
+  const perform = (operation, successMessage) => run(async () => {
+    must(await operation())
+    setMessage(successMessage)
+  })
+
+  return (
+    <section aria-labelledby="account-heading">
+      <h1 id="account-heading">Account</h1>
+      <p>{isGuest ? 'You are using a guest account. Your progress is saved to this browser session until you add an email.' : `Signed in as ${user.email || 'your account'}.`}</p>
+      <label>Email
+        <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      <label>Password
+        <input type="password" autoComplete={isGuest ? 'new-password' : 'current-password'} minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} />
+      </label>
+      {isGuest && <>
+        <button type="button" disabled={busy || !email.trim()} onClick={() => perform(
+          async () => {
+            await guest()
+            return client().auth.updateUser({ email: email.trim() }, { emailRedirectTo: `${location.origin}${location.pathname}` })
+          },
+          'Check your email to verify the address. Return here after verification to set a password.'
+        )}>Save my progress with this email</button>
+        <button type="button" className="quiet" disabled={busy || !email.trim() || !password} onClick={() => {
+          if (window.confirm('Signing in to an existing account switches away from this guest account. Guest progress will remain with the guest account. Continue?')) {
+            perform(() => client().auth.signInWithPassword({ email: email.trim(), password }), 'Signed in successfully.')
+          }
+        }}>Sign in to an existing account</button>
+      </>}
+      {!isGuest && <>
+        <button type="button" disabled={busy || password.length < 8} onClick={() => perform(() => client().auth.updateUser({ password }), 'Password updated.')}>Set password</button>
+        <button type="button" className="quiet" disabled={busy} onClick={() => perform(() => client().auth.signOut(), 'Signed out.')}>Sign out</button>
+      </>}
+      {(error || message) && <p role="status">{error || message}</p>}
+    </section>
+  )
+}
+
+function App() {
+  const [hash, setHash] = useState(location.hash)
+  const [topics, setTopics] = useState(null)
+  const [search, setSearch] = useState('')
+  const { error, run } = useRun()
+
+  useEffect(() => {
+    const updateHash = () => setHash(location.hash)
+    window.addEventListener('hashchange', updateHash)
+    if (sb) {
+      run(async () => {
+        const { data, error: queryError } = await client()
+          .from('topics')
+          .select('id,name,slug,description,difficulty,lesson,video_url,categories(name,subjects(name))')
+          .eq('published', true)
+          .order('name', { ascending: true })
+        if (queryError) throw queryError
+        setTopics(data || [])
+      })
+    }
+    return () => window.removeEventListener('hashchange', updateHash)
+  }, [])
+
+  const currentTopic = topics?.find((topic) => hash === `#/topic/${topic.slug}`)
+  const visibleTopics = topics?.filter((topic) => {
+    const category = topic.categories?.name || ''
+    const subject = topic.categories?.subjects?.name || ''
+    return [topic.name, category, subject].join(' ').toLowerCase().includes(search.toLowerCase())
+  })
+
+  return <>
+    <nav>
+      <a href="#/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />Learn at Home Education</a>
+      <a href="#/account">Account</a>
+    </nav>
+    <main>
+      {!sb
+        ? <section role="alert"><h1>Finish setup</h1><p>Supabase is not configured. Copy <code>.env.example</code> to <code>.env</code>, then add your Supabase project URL and anon key before starting the site.</p></section>
+        : hash === '#/account' ? <Account />
+          : currentTopic ? (
+            <article key={currentTopic.id}>
+              <a href="#/">All topics</a>
+              <h1>{currentTopic.name}</h1>
+              <p>{currentTopic.categories?.subjects?.name || 'Subject'}, {currentTopic.categories?.name || 'Category'}. {currentTopic.difficulty}.</p>
+              <div className="lesson">{currentTopic.lesson}</div>
+              {isSafeVideoUrl(currentTopic.video_url) && <iframe title="Video explanation" src={currentTopic.video_url} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />}
+              <Practice topicId={currentTopic.id} />
+              <Assessment topicId={currentTopic.id} />
+            </article>
+          ) : (
+            <>
+              <h1>Learning without limits.</h1>
+              <p>Explore subjects, develop new skills, and master concepts at your own pace.</p>
+              <label className="search-label">Search subjects and topics
+                <input type="search" placeholder="Search subjects and topics" value={search} onChange={(event) => setSearch(event.target.value)} />
+              </label>
+              {error && <p role="alert">Could not load topics: {error}</p>}
+              {!topics && !error && <p>Loading topics…</p>}
+              {visibleTopics?.length === 0 && <p>No topics found.</p>}
+              {visibleTopics?.map((topic) => (
+                <a className="card" key={topic.id} href={`#/topic/${topic.slug}`}>
+                  <b>{topic.name}</b><br />{topic.categories?.subjects?.name || 'Subject'}: {topic.description}
+                </a>
+              ))}
+            </>
+          )}
+    </main>
+  </>
+}
+
+function isSafeVideoUrl(value) {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:') return false
+    if (['www.youtube.com', 'youtube.com'].includes(url.hostname)) return url.pathname.startsWith('/embed/')
+    if (['www.youtube-nocookie.com', 'youtube-nocookie.com'].includes(url.hostname)) return url.pathname.startsWith('/embed/')
+    if (url.hostname === 'player.vimeo.com') return url.pathname.startsWith('/video/')
+    return false
+  } catch {
+    return false
+  }
+}
+
+createRoot(document.getElementById('root')).render(<App />)
