@@ -1,6 +1,25 @@
-# Learn at Home Education — v1.1.0-beta.2
+# Learn at Home Education — v1.2.0-alpha.1
 
-This is a full-stack React + Supabase learning-platform prototype, not yet the complete curriculum release. The current seed curriculum contains one Mathematics topic: Linear Equations. The implemented beta features include a learning dashboard, display name, bookmarks, practice history, password recovery, subject filtering, and adaptive assessments.
+React + Supabase learning platform. v1.2 Pass 1 is a frontend redesign.
+
+## v1.2 Pass 1 status
+
+### Implemented
+- Shared design system, SVG icons, desktop sidebar and mobile tab bar.
+- Dashboard, Explore, My Learning, Progress, Achievements, Settings and topic pages.
+- Subject, search and difficulty filtering with breadcrumbs.
+- No database or dependency changes.
+
+### Partially implemented
+- Curriculum: the seed still holds one topic (Linear equations). The broader K–12 curriculum is **not** built.
+- Hierarchy is Subject → Category → Topic; there are no units.
+- Grade, weekly goal and text size are stored only on the device; grade does not filter content.
+- Achievements are calculated from saved activity and are not stored.
+
+### Planned
+- Pass 2: curriculum content, units, grade data and grade filtering.
+- Pass 3: interactive lessons. Pass 4: streaks, lesson completion, personalization.
+- Pass 5: persistence of preferences. Pass 6: testing and release.
 
 ## Requirements
 
@@ -65,7 +84,7 @@ For a repository hosted under a path (for example, `https://example.github.io/re
 Test against a non-production Supabase project before public deployment:
 
 1. Confirm the homepage loads and the Linear Equations topic opens.
-2. Check that the subject dropdown filters the topic list.
+2. Check that subject tiles, search and difficulty chips filter Explore.
 3. As a guest, start an assessment, answer correctly and incorrectly, stop, reload, and resume.
 4. Confirm mastery remains between 0 and 100 and is independent per topic/user.
 5. Confirm reaching 100% completes the session and reset affects only the selected topic.
@@ -76,12 +95,8 @@ Test against a non-production Supabase project before public deployment:
 10. Confirm `answer_keys` and `scoring` cannot be selected directly and one user cannot read another user's progress.
 11. Test missing/invalid environment variables, mobile layout, keyboard navigation, and the deployed base path.
 
-## Current scope limitations
+## Further limitations
 
-- Seed content is limited to Mathematics → Algebra → Linear Equations; the planned broader subject/topic curriculum is not included yet.
-- Practice mode cycles through the available practice questions. The history records the first answer per question in a practice session.
-- The profile feature currently supports a display name, not a full profile editor.
-- Subject filtering is available, but complete subject/category landing pages, breadcrumbs, previous/next navigation, and richer filters remain future work.
-- The assessment algorithm needs live Supabase integration testing and educational calibration.
-
-See `CHANGELOG.md` for the beta.2 fixes.
+- Practice cycles through available questions; history records the first answer per question.
+- The assessment algorithm needs live Supabase testing and educational calibration.
+- `.github/workflows/deploy.yml` deploys on pushes to `development/v1.1-beta`.

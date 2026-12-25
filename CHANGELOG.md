@@ -1,3 +1,22 @@
+# 1.2.0-alpha.1
+
+### Implemented
+- Shared design system, SVG icons, desktop sidebar and mobile tab bar.
+- Dashboard, Explore, My Learning, Progress, Achievements, Settings and topic pages.
+- Subject, search and difficulty filtering with breadcrumbs.
+- No database or dependency changes.
+
+### Partially implemented
+- Curriculum: the seed still holds one topic (Linear equations). The broader K–12 curriculum is **not** built.
+- Hierarchy is Subject → Category → Topic; there are no units.
+- Grade, weekly goal and text size are stored only on the device; grade does not filter content.
+- Achievements are calculated from saved activity and are not stored.
+
+### Planned
+- Pass 2: curriculum content, units, grade data and grade filtering.
+- Pass 3: interactive lessons. Pass 4: streaks, lesson completion, personalization.
+- Pass 5: persistence of preferences. Pass 6: testing and release.
+
 # 1.1.0-beta.2
 
 Fixes:

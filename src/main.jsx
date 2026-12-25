@@ -1,8 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import Dashboard, { Bookmark } from './Dashboard.jsx'
+import { Bookmark } from './Dashboard.jsx'
+import { NAV, Page, Explore, Preferences, Level } from './pages.jsx'
+import { useLearner, pref } from './data.js'
+import { Icon } from './icons.jsx'
 import './style.css'
+import './theme.css'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -313,7 +317,7 @@ function Account() {
 
   return (
     <section aria-labelledby="account-heading">
-      <h1 id="account-heading">Account</h1>
+      <h2 id="account-heading">Account</h2>
       <p>{isGuest ? 'You are using a guest account. Your progress is saved on this browser and device while its session remains available. Verify an email and set a password to make the account recoverable.' : `Signed in as ${user.email || 'your account'}.`}</p>
       <label>Email
         <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -351,13 +355,14 @@ function Account() {
 function App() {
   const [hash, setHash] = useState(location.hash)
   const [topics, setTopics] = useState(null)
-  const [search, setSearch] = useState('')
+  const [uid, setUid] = useState('')
   const { error, run } = useRun()
-  const [subject, setSubject] = useState('')
+  const learner = useLearner(sb, guest, `${hash}|${uid}`)
 
   useEffect(() => {
     const updateHash = () => setHash(location.hash)
     window.addEventListener('hashchange', updateHash)
+    const auth = sb?.auth.onAuthStateChange((_e, session) => setUid(session?.user?.id ?? ''))
     if (sb) {
       run(async () => {
         const { data, error: queryError } = await client()
@@ -369,64 +374,41 @@ function App() {
         setTopics(data || [])
       })
     }
-    return () => window.removeEventListener('hashchange', updateHash)
+    return () => { window.removeEventListener('hashchange', updateHash); auth?.data.subscription.unsubscribe() }
   }, [])
 
   const currentTopic = topics?.find((topic) => hash === `#/topic/${topic.slug}`)
-  const visibleTopics = topics?.filter((topic) => {
-    const category = topic.categories?.name || ''
-    const topicSubject = topic.categories?.subjects?.name || ''
-    if (subject && topicSubject !== subject) return false
-    return [topic.name, category, topicSubject].join(' ').toLowerCase().includes(search.toLowerCase())
-  })
+  const route = hash.replace('#/', '')
+  const page = route === 'account' ? 'settings' : /^(topic|explore)\//.test(route) ? 'explore' : NAV.some(([id]) => id === route) ? route : 'dashboard'
 
   return <>
-    <nav>
-      <a href="#/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />Learn at Home Education</a>
-      <span className="links"><a href="#/dashboard">My learning</a><a href="#/account">Account</a></span>
+    <nav className="side" aria-label="Main">
+      <a href="#/dashboard" className="brand"><img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />Learn at Home</a>
+      {NAV.map(([id, label, short]) => <a key={id} href={`#/${id}`} aria-current={page === id ? 'page' : undefined}><Icon n={id} /><span className="long">{label}</span><span className="short">{short}</span></a>)}
+      <p className="who">{learner.name || 'Guest learner'}<br />{pref.get('grade', '') && `Grade ${pref.get('grade', '')}`}</p>
     </nav>
     <main>
       {!sb
-        ? <section role="alert"><h1>Finish setup</h1><p>Supabase is not configured. Copy <code>.env.example</code> to <code>.env</code>, then add your Supabase project URL and anon key before starting the site.</p></section>
-        : hash === '#/account' ? <Account />
-        : hash === '#/dashboard' ? <Dashboard sb={sb} guest={guest} />
-          : currentTopic ? (
-            <article key={currentTopic.id}>
-              <a href="#/">All topics</a>
-              <h1>{currentTopic.name}</h1>
-              <p>{currentTopic.categories?.subjects?.name || 'Subject'}, {currentTopic.categories?.name || 'Category'}. {currentTopic.difficulty}.</p>
+        ? <section role="alert"><h1>Finish setup</h1><p>Supabase is not configured. Copy <code>.env.example</code> to <code>.env</code>, then add your Supabase project URL and anon key.</p></section>
+        : page === 'settings' ? <><h1>Settings</h1>{!learner.loading && <Preferences key={uid + learner.name} sb={sb} name={learner.name} />}<Account /></>
+        : error || !topics ? <p role="status">{error ? `Could not load topics: ${error}` : 'Loading topics…'}</p>
+        : currentTopic ? (
+            <article className="topic" key={currentTopic.id}>
+              <nav className="crumbs" aria-label="Breadcrumb"><a href="#/explore">Explore</a> / <a href={`#/explore/${encodeURIComponent(currentTopic.categories?.subjects?.name || '')}`}>{currentTopic.categories?.subjects?.name}</a> / <span>{currentTopic.categories?.name}</span></nav>
+              <header className="hero" data-s={currentTopic.categories?.subjects?.name}><h1>{currentTopic.name}</h1><p>{currentTopic.description}</p><Level value={currentTopic.difficulty} /><span className="art"><Icon n={currentTopic.categories?.subjects?.name} /></span></header>
               <div className="lesson">{currentTopic.lesson}</div>
               {isSafeVideoUrl(currentTopic.video_url) && <iframe title="Video explanation" src={currentTopic.video_url} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />}
               <Bookmark sb={sb} guest={guest} topicId={currentTopic.id} />
               <Practice topicId={currentTopic.id} />
               <Assessment topicId={currentTopic.id} />
             </article>
-          ) : (
-            <>
-              <h1>Learning without limits.</h1>
-              <p>Explore subjects, develop new skills, and master concepts at your own pace.</p>
-              <label className="search-label">Search subjects and topics
-                <input type="search" placeholder="Search subjects and topics" value={search} onChange={(event) => setSearch(event.target.value)} />
-              </label>
-              <label className="search-label">Subject
-                <select value={subject} onChange={(event) => setSubject(event.target.value)}>
-                  <option value="">All subjects</option>
-                  {[...new Set(topics?.map((t) => t.categories?.subjects?.name).filter(Boolean))].map((n) => <option key={n}>{n}</option>)}
-                </select>
-              </label>
-              {error && <p role="alert">Could not load topics: {error}</p>}
-              {!topics && !error && <p>Loading topics…</p>}
-              {visibleTopics?.length === 0 && <p>No topics found.</p>}
-              {visibleTopics?.map((topic) => (
-                <a className="card" key={topic.id} href={`#/topic/${topic.slug}`}>
-                  <b>{topic.name}</b><br />{topic.categories?.subjects?.name || 'Subject'}: {topic.description}
-                </a>
-              ))}
-            </>
-          )}
+        ) : page === 'explore' ? <Explore topics={topics} d={learner} subject={route.startsWith('explore/') ? decodeURIComponent(route.slice(8)) : ''} />
+        : <Page page={page} d={learner} topics={topics} />}
     </main>
   </>
 }
+
+pref.get('text') === 'large' && (document.documentElement.dataset.text = 'large')
 
 function isSafeVideoUrl(value) {
   if (!value) return false
