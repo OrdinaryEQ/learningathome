@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
+import Dashboard, { Bookmark } from './Dashboard.jsx'
 import './style.css'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
@@ -8,6 +9,9 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
 const sb = supabaseUrl && supabaseAnonKey
   ? createClient(supabaseUrl, supabaseAnonKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   : null
+
+// Recovery links land on the account page, where a new password can be set.
+sb?.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') location.hash = '#/account' })
 
 const client = () => {
   if (!sb) throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env file.')
@@ -103,6 +107,7 @@ function Practice({ topicId }) {
   const [index, setIndex] = useState(0)
   const [result, setResult] = useState(null)
   const { busy, error, run } = useRun()
+  const [sessionId, setSessionId] = useState(() => crypto.randomUUID())
   const question = questions.length ? questions[index % questions.length] : null
 
   async function startPractice() {
@@ -134,13 +139,13 @@ function Practice({ topicId }) {
             question={question}
             busy={busy || Boolean(result)}
             onSubmit={(answer) => run(async () => {
-              const response = await rpc('check_practice', { p_question: question.id, p_answer: answer })
+              const response = await rpc('check_practice_logged', { p_session: sessionId, p_question: question.id, p_answer: answer })
               if (!response) throw new Error('This practice question could not be checked. Please reload the practice set.')
               setResult(response)
             })}
           />
           <Feedback result={result} />
-          {result && <button type="button" disabled={busy} onClick={() => { setResult(null); setIndex((current) => current + 1) }}>Next question</button>}
+          {result && <button type="button" disabled={busy} onClick={() => { setResult(null); if ((index + 1) % questions.length === 0) setSessionId(crypto.randomUUID()); setIndex((current) => current + 1) }}>Next question</button>}
         </>}
       {error && <p role="alert">{error}</p>}
     </section>
@@ -258,8 +263,46 @@ function Account() {
 
   useEffect(() => {
     if (!sb) return undefined
-    const { data } = sb.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null))
-    return () => data.subscription.unsubscribe()
+    let active = true
+    const { data } = sb.auth.onAuthStateChange((_event, session) => {
+      if (active) setUser(session?.user ?? null)
+    })
+
+    // Email confirmation can leave the browser holding a JWT with the old
+    // is_anonymous claim. Refresh outside onAuthStateChange to avoid an auth
+    // callback deadlock, then use the refreshed user for the account UI.
+    async function syncAccountSession() {
+      const { data: current, error: sessionError } = await sb.auth.getSession()
+      if (!active) return
+      if (sessionError) {
+        setMessage(`Could not load your account session: ${sessionError.message}`)
+        return
+      }
+      if (!current.session) {
+        setUser(null)
+        return
+      }
+
+      const { data: refreshed, error: refreshError } = await sb.auth.refreshSession()
+      if (!active) return
+      if (refreshed?.session) {
+        setUser(refreshed.user ?? refreshed.session.user)
+        if (refreshed.user && !refreshed.user.is_anonymous) {
+          setMessage('Your email is verified. You can now set your password.')
+        }
+      } else {
+        // Keep the current session visible, but explain why the claim may not
+        // yet have updated so the user can retry by reloading/signing in.
+        setUser(current.session.user)
+        if (refreshError) setMessage(`Could not refresh your account session: ${refreshError.message} Reload this page and try again.`)
+      }
+    }
+
+    syncAccountSession()
+    return () => {
+      active = false
+      data.subscription.unsubscribe()
+    }
   }, [])
 
   const isGuest = !user || user.is_anonymous
@@ -271,7 +314,7 @@ function Account() {
   return (
     <section aria-labelledby="account-heading">
       <h1 id="account-heading">Account</h1>
-      <p>{isGuest ? 'You are using a guest account. Your progress is saved to this browser session until you add an email.' : `Signed in as ${user.email || 'your account'}.`}</p>
+      <p>{isGuest ? 'You are using a guest account. Your progress is saved on this browser and device while its session remains available. Verify an email and set a password to make the account recoverable.' : `Signed in as ${user.email || 'your account'}.`}</p>
       <label>Email
         <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
@@ -296,6 +339,10 @@ function Account() {
         <button type="button" disabled={busy || password.length < 8} onClick={() => perform(() => client().auth.updateUser({ password }), 'Password updated.')}>Set password</button>
         <button type="button" className="quiet" disabled={busy} onClick={() => perform(() => client().auth.signOut(), 'Signed out.')}>Sign out</button>
       </>}
+      {isGuest && <button type="button" className="quiet" disabled={busy || !email.trim()} onClick={() => perform(
+        () => client().auth.resetPasswordForEmail(email.trim(), { redirectTo: `${location.origin}${location.pathname}` }),
+        'If that email has an account, a reset link is on its way. Open it in this browser.'
+      )}>Reset forgotten password</button>}
       {(error || message) && <p role="status">{error || message}</p>}
     </section>
   )
@@ -306,6 +353,7 @@ function App() {
   const [topics, setTopics] = useState(null)
   const [search, setSearch] = useState('')
   const { error, run } = useRun()
+  const [subject, setSubject] = useState('')
 
   useEffect(() => {
     const updateHash = () => setHash(location.hash)
@@ -327,19 +375,21 @@ function App() {
   const currentTopic = topics?.find((topic) => hash === `#/topic/${topic.slug}`)
   const visibleTopics = topics?.filter((topic) => {
     const category = topic.categories?.name || ''
-    const subject = topic.categories?.subjects?.name || ''
-    return [topic.name, category, subject].join(' ').toLowerCase().includes(search.toLowerCase())
+    const topicSubject = topic.categories?.subjects?.name || ''
+    if (subject && topicSubject !== subject) return false
+    return [topic.name, category, topicSubject].join(' ').toLowerCase().includes(search.toLowerCase())
   })
 
   return <>
     <nav>
       <a href="#/" className="brand"><img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" />Learn at Home Education</a>
-      <a href="#/account">Account</a>
+      <span className="links"><a href="#/dashboard">My learning</a><a href="#/account">Account</a></span>
     </nav>
     <main>
       {!sb
         ? <section role="alert"><h1>Finish setup</h1><p>Supabase is not configured. Copy <code>.env.example</code> to <code>.env</code>, then add your Supabase project URL and anon key before starting the site.</p></section>
         : hash === '#/account' ? <Account />
+        : hash === '#/dashboard' ? <Dashboard sb={sb} guest={guest} />
           : currentTopic ? (
             <article key={currentTopic.id}>
               <a href="#/">All topics</a>
@@ -347,6 +397,7 @@ function App() {
               <p>{currentTopic.categories?.subjects?.name || 'Subject'}, {currentTopic.categories?.name || 'Category'}. {currentTopic.difficulty}.</p>
               <div className="lesson">{currentTopic.lesson}</div>
               {isSafeVideoUrl(currentTopic.video_url) && <iframe title="Video explanation" src={currentTopic.video_url} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />}
+              <Bookmark sb={sb} guest={guest} topicId={currentTopic.id} />
               <Practice topicId={currentTopic.id} />
               <Assessment topicId={currentTopic.id} />
             </article>
@@ -356,6 +407,12 @@ function App() {
               <p>Explore subjects, develop new skills, and master concepts at your own pace.</p>
               <label className="search-label">Search subjects and topics
                 <input type="search" placeholder="Search subjects and topics" value={search} onChange={(event) => setSearch(event.target.value)} />
+              </label>
+              <label className="search-label">Subject
+                <select value={subject} onChange={(event) => setSubject(event.target.value)}>
+                  <option value="">All subjects</option>
+                  {[...new Set(topics?.map((t) => t.categories?.subjects?.name).filter(Boolean))].map((n) => <option key={n}>{n}</option>)}
+                </select>
               </label>
               {error && <p role="alert">Could not load topics: {error}</p>}
               {!topics && !error && <p>Loading topics…</p>}

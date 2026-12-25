@@ -1,6 +1,6 @@
 {
   "name": "learn-at-home-education",
-  "version": "1.0.1",
+  "version": "1.1.0-beta.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,6 +15,9 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
-    "vite": "^5.4.0"
+    "vite": "^6.4.6"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
   }
 }
