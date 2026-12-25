@@ -1,1 +1,57 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="%BASE_URL%logo.svg"><title>Learn at Home Education</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="%BASE_URL%logo.svg">
+  <title>Learn at Home Education</title>
+</head>
+<body>
+  <div id="root">
+    <p style="padding:20px;font-family:system-ui">
+      Starting Learn at Home...
+    </p>
+  </div>
+
+  <script>
+    function showStartupError(title, detail) {
+      const root = document.getElementById('root');
+      if (!root) return;
+
+      root.innerHTML = '';
+
+      const box = document.createElement('div');
+      box.style.cssText =
+        'margin:30px;padding:24px;border:2px solid #b33;border-radius:10px;font-family:system-ui;color:#721c24;background:#fff5f5';
+
+      const heading = document.createElement('h2');
+      heading.textContent = title;
+
+      const message = document.createElement('pre');
+      message.style.cssText =
+        'white-space:pre-wrap;overflow-wrap:anywhere';
+      message.textContent = detail;
+
+      box.append(heading, message);
+      root.append(box);
+    }
+
+    window.addEventListener('error', event => {
+      showStartupError(
+        'JavaScript error',
+        event.message + '\n' + event.filename + ':' + event.lineno
+      );
+    });
+
+    window.addEventListener('unhandledrejection', event => {
+      showStartupError(
+        'Unhandled application error',
+        String(event.reason?.stack || event.reason)
+      );
+    });
+  </script>
+
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+</html>
