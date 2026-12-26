@@ -105,7 +105,7 @@ export function Page({ page, d, topics }) {
 export function Explore({ topics, d, subject }) {
   const [q, setQ] = useState('')
   const [level, setLevel] = useState('')
-  const [grade, setGrade] = useState(() => { const g = pref.get('grade', ''); return g === 'K' ? '0' : g })
+  const [grade, setGrade] = useState('')
   const x = derive(d, topics)
   const inSubject = topics.filter((t) => !subject || subjectOf(t) === subject)
   const shown = inSubject.filter((t) => (!level || t.difficulty === level) && (!grade || t.topic_grades?.some((g) => g.grade === Number(grade))) && `${t.name} ${t.description} ${t.categories?.name}`.toLowerCase().includes(q.trim().toLowerCase()))
