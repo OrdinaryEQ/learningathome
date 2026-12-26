@@ -105,17 +105,19 @@ export function Page({ page, d, topics }) {
 export function Explore({ topics, d, subject }) {
   const [q, setQ] = useState('')
   const [level, setLevel] = useState('')
+  const [grade, setGrade] = useState(() => { const g = pref.get('grade', ''); return g === 'K' ? '0' : g })
   const x = derive(d, topics)
   const inSubject = topics.filter((t) => !subject || subjectOf(t) === subject)
-  const shown = inSubject.filter((t) => (!level || t.difficulty === level) && `${t.name} ${t.description} ${t.categories?.name}`.toLowerCase().includes(q.trim().toLowerCase()))
-  const group = (t) => `${subject ? '' : `${subjectOf(t)}: `}${t.categories?.name || 'General'}`
+  const shown = inSubject.filter((t) => (!level || t.difficulty === level) && (!grade || t.topic_grades?.some((g) => g.grade === Number(grade))) && `${t.name} ${t.description} ${t.categories?.name}`.toLowerCase().includes(q.trim().toLowerCase()))
+  const group = (t) => `${subject ? '' : `${subjectOf(t)}: `}${t.categories?.name || 'General'}${t.units ? ` › ${t.units.name}` : ''}`
   return <>
     {subject && <nav className="crumbs" aria-label="Breadcrumb"><a href="#/explore">Explore</a> / <span>{subject}</span></nav>}
     <h1>{subject || 'Explore'}</h1>
     <div className="tiles">{x.subjects.map((s) => <a key={s} data-s={s} aria-current={subject === s ? 'true' : undefined} href={subject === s ? '#/explore' : `#/explore/${encodeURIComponent(s)}`}><Icon n={s} /><b>{s}</b><span>{SUBJECTS[s]?.[0]}</span></a>)}</div>
     <div className="find"><label><Icon n="search" /><input type="search" aria-label="Search topics" placeholder="Search topics" value={q} onChange={(e) => setQ(e.target.value)} /></label>
-      {['', ...new Set(topics.map((t) => t.difficulty))].map((v) => <button key={v} className="chip" aria-pressed={level === v} onClick={() => setLevel(v)}>{v || 'All levels'}</button>)}</div>
-    <p className="soon" role="status">{shown.length} topic{shown.length === 1 ? '' : 's'}. Grade filtering depends on grade data planned for Pass 2.</p>
+      {['', ...new Set(topics.map((t) => t.difficulty))].map((v) => <button key={v} className="chip" aria-pressed={level === v} onClick={() => setLevel(v)}>{v || 'All levels'}</button>)}
+      <select aria-label="Grade level" value={grade} onChange={(e) => setGrade(e.target.value)}><option value="">All grades</option>{Array.from({ length: 13 }, (_, i) => <option key={i} value={i}>{i ? `Grade ${i}` : 'Kindergarten'}</option>)}</select></div>
+    <p className="soon" role="status">{shown.length} topic{shown.length === 1 ? '' : 's'}.</p>
     {shown.length ? [...new Set(shown.map(group))].map((c) => <section className="plain" key={c}><h2>{c}</h2><Topics d={d} list={shown.filter((t) => group(t) === c)} /></section>) : <Empty>No topics match. Clear the search or choose another level.</Empty>}
   </>
 }

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
 import { Bookmark } from './Dashboard.jsx'
 import { NAV, Page, Explore, Preferences, Level } from './pages.jsx'
+import { Admin } from './Admin.jsx'
 import { useLearner, pref } from './data.js'
 import { Icon } from './icons.jsx'
 import './style.css'
@@ -367,7 +368,7 @@ function App() {
       run(async () => {
         const { data, error: queryError } = await client()
           .from('topics')
-          .select('id,name,slug,description,difficulty,lesson,video_url,categories(name,subjects(name))')
+          .select('id,name,slug,description,difficulty,lesson,video_url,objectives,units(name),topic_grades(grade),categories(name,subjects(name))')
           .eq('published', true)
           .order('name', { ascending: true })
         if (queryError) throw queryError
@@ -396,6 +397,8 @@ function App() {
             <article className="topic" key={currentTopic.id}>
               <nav className="crumbs" aria-label="Breadcrumb"><a href="#/explore">Explore</a> / <a href={`#/explore/${encodeURIComponent(currentTopic.categories?.subjects?.name || '')}`}>{currentTopic.categories?.subjects?.name}</a> / <span>{currentTopic.categories?.name}</span></nav>
               <header className="hero" data-s={currentTopic.categories?.subjects?.name}><h1>{currentTopic.name}</h1><p>{currentTopic.description}</p><Level value={currentTopic.difficulty} /><span className="art"><Icon n={currentTopic.categories?.subjects?.name} /></span></header>
+              <p>{currentTopic.units ? `Unit: ${currentTopic.units.name}. ` : ''}{currentTopic.topic_grades?.length ? `Grades: ${currentTopic.topic_grades.map((g) => g.grade || 'K').sort((a, b) => (a === 'K' ? 0 : a) - (b === 'K' ? 0 : b)).join(', ')}` : ''}</p>
+              {currentTopic.objectives?.length > 0 && <ul>{currentTopic.objectives.map((o) => <li key={o}>{o}</li>)}</ul>}
               <div className="lesson">{currentTopic.lesson}</div>
               {isSafeVideoUrl(currentTopic.video_url) && <iframe title="Video explanation" src={currentTopic.video_url} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen />}
               <Bookmark sb={sb} guest={guest} topicId={currentTopic.id} />
@@ -424,4 +427,10 @@ function isSafeVideoUrl(value) {
   }
 }
 
-createRoot(document.getElementById('root')).render(<App />)
+function Root() {
+  const [admin, setAdmin] = useState(location.hash === '#/admin')
+  useEffect(() => { const f = () => setAdmin(location.hash === '#/admin'); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
+  return admin ? <Admin sb={sb} /> : <App />
+}
+
+createRoot(document.getElementById('root')).render(<Root />)

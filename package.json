@@ -1,12 +1,13 @@
 {
   "name": "learn-at-home-education",
-  "version": "1.2.0-alpha.1",
+  "version": "1.2.0-alpha.4.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

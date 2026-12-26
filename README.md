@@ -1,102 +1,119 @@
-# Learn at Home Education — v1.2.0-alpha.1
+# Learn at Home 1.2.0-alpha.4.2.1
 
-React + Supabase learning platform. v1.2 Pass 1 is a frontend redesign.
+This is a stabilization release based on alpha.4.2. It does not change the database schema or add a migration. The existing migrations 001-006 remain the database baseline.
 
-## v1.2 Pass 1 status
+## Supabase database setup
 
-### Implemented
-- Shared design system, SVG icons, desktop sidebar and mobile tab bar.
-- Dashboard, Explore, My Learning, Progress, Achievements, Settings and topic pages.
-- Subject, search and difficulty filtering with breadcrumbs.
-- No database or dependency changes.
+Back up the project before applying migrations. Run SQL files in the order below only when the corresponding objects are not already present.
 
-### Partially implemented
-- Curriculum: the seed still holds one topic (Linear equations). The broader K–12 curriculum is **not** built.
-- Hierarchy is Subject → Category → Topic; there are no units.
-- Grade, weekly goal and text size are stored only on the device; grade does not filter content.
-- Achievements are calculated from saved activity and are not stored.
+| Situation | Required order |
+|---|---|
+| Empty Supabase project | `001_init.sql`, `002_platform_features.sql`, `seed.sql`, `003_curriculum_architecture.sql`, `curriculum_seed.sql`, `004_admin_content.sql`, `005_drafts_publishing.sql`, `006_alpha_4_2_fixes.sql` |
+| Existing project with 001, 002 and `seed.sql` applied | `003_curriculum_architecture.sql`, optionally `curriculum_seed.sql` if the four alpha.3 topics have not been seeded, then 004, 005 and 006 |
+| Existing project already through 006 | No migration is required for alpha.4.2.1 |
 
-### Planned
-- Pass 2: curriculum content, units, grade data and grade filtering.
-- Pass 3: interactive lessons. Pass 4: streaks, lesson completion, personalization.
-- Pass 5: persistence of preferences. Pass 6: testing and release.
+Do not rerun `001_init.sql`, `002_platform_features.sql`, `seed.sql`, or `curriculum_seed.sql` on an existing database. The seed files are not intended as repeatable migrations. Do not rerun 005 after 006: 005 replaces the corrected `admin_hide_topic` function from 006. If 005 must be reapplied for a deliberate recovery, reapply 006 afterward.
 
-## Requirements
+### Check which schema objects exist
 
-- Node.js 18 or newer
-- A Supabase project
-- Anonymous sign-ins enabled in Supabase Authentication
-- Email/password sign-in enabled if learners should be able to upgrade guest accounts
+Run this read-only query in Supabase SQL Editor. It is a diagnostic, not a formal migration ledger; inspect the result and your previous migration records before deciding what to run.
 
-## Supabase setup
-
-### New Supabase project
-
-1. In **Authentication → Providers**, enable **Anonymous sign-ins** and **Email**.
-2. In **Authentication → URL Configuration**, add your local development URL (usually `http://localhost:5173`) and your deployed site URL to the allowed redirect URLs.
-3. In the SQL Editor, run these files once and in this order:
-   - `supabase/migrations/001_init.sql`
-   - `supabase/seed.sql`
-   - `supabase/migrations/002_platform_features.sql`
-
-### Existing project already running beta.1
-
-If you have already applied `001_init.sql` and `seed.sql`, **do not run them again**. Run only `supabase/migrations/002_platform_features.sql`, once. Migration 002 creates the profile, bookmark, and practice-history tables and the logged-practice RPC. It is not designed to be run repeatedly.
-
-Do not expose a Supabase service-role key in the frontend. The app uses only the project's public anon/publishable key.
-
-## Local setup
-
-1. Copy `.env.example` to `.env`.
-2. Set `VITE_SUPABASE_URL` to your Supabase project URL.
-3. Set `VITE_SUPABASE_ANON_KEY` to your Supabase anon/publishable key.
-4. Install dependencies and start the development server:
-
-   ```bash
-   npm install
-   npm run dev
-   ```
-
-If the Supabase variables are missing, the app displays setup guidance instead of initializing an invalid client.
-
-## Build and deploy
-
-```bash
-npm install
-npm run build
-npm run preview
+```sql
+select
+  to_regclass('public.topics') is not null as has_001_core,
+  to_regclass('public.profiles') is not null as has_002_features,
+  to_regclass('public.units') is not null as has_003_curriculum,
+  to_regclass('public.user_roles') is not null as has_004_admin,
+  to_regclass('public.topic_drafts') is not null as has_005_drafts,
+  exists (
+    select 1 from pg_trigger
+    where tgrelid = to_regclass('public.topic_drafts')
+      and tgname = 'topic_drafts_check' and not tgisinternal
+  ) as has_006_fixes;
 ```
 
-For a repository hosted under a path (for example, `https://example.github.io/repo-name/`), set `VITE_BASE=/repo-name/` during the build. For a domain-root deployment, use `VITE_BASE=/`. The production build is written to `dist/`.
+Object existence is evidence that a migration's objects exist, not proof that every statement in that migration completed. If the state is unclear, stop and inspect before applying SQL. After migrations 001-006, run `supabase/tests/verify.sql`. It stops if required objects are missing and returns individual security checks; every returned `ok` value should be `true`.
 
-## Implemented behavior and security notes
+## Local development
 
-- Guest users receive a Supabase anonymous identity. Their progress is saved to that user and is available on the same browser/device while the session remains available; it does not automatically sync to another device.
-- A guest can add an email, verify it, then set a password. The account page refreshes the Supabase session after returning from the email-confirmation flow so the updated non-anonymous account state is recognized.
-- Signing in to a separate existing account switches to that account. It does not merge the guest account's progress.
-- Topic mastery is stored separately for each user/topic pair. Practice checking does not change mastery.
-- Assessment answer keys are protected by RLS and are not selectable by the browser client. Correctness and mastery updates are handled by server-side RPC functions.
-- The frontend accepts optional video embeds only from HTTPS YouTube/Vimeo player URLs.
-- The browser uses the public anon/publishable key. Never use a service-role key in a Vite environment variable.
+Copy `.env.example` to `.env.local` and set:
 
-## Suggested verification checklist
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
 
-Test against a non-production Supabase project before public deployment:
+Use only the Supabase publishable/anon key in frontend configuration. Never put a service-role key or database password in `.env.local`, GitHub Pages, or any frontend file.
 
-1. Confirm the homepage loads and the Linear Equations topic opens.
-2. Check that subject tiles, search and difficulty chips filter Explore.
-3. As a guest, start an assessment, answer correctly and incorrectly, stop, reload, and resume.
-4. Confirm mastery remains between 0 and 100 and is independent per topic/user.
-5. Confirm reaching 100% completes the session and reset affects only the selected topic.
-6. Confirm practice feedback works and practice attempts do not change mastery; confirm practice history appears on the dashboard.
-7. Add and remove a bookmark, then reload.
-8. Add an email to a guest account, verify it, return to the app, and confirm the account page recognizes the upgraded account before setting a password. Confirm the same user ID and progress remain.
-9. Sign in to a separate existing account and confirm the UI warns that guest progress is not merged.
-10. Confirm `answer_keys` and `scoring` cannot be selected directly and one user cannot read another user's progress.
-11. Test missing/invalid environment variables, mobile layout, keyboard navigation, and the deployed base path.
+```bash
+npm ci
+npm test
+npm run dev
+npm run build
+```
 
-## Further limitations
+Enable anonymous sign-ins in Supabase if guest accounts are part of the intended experience.
 
-- Practice cycles through available questions; history records the first answer per question.
-- The assessment algorithm needs live Supabase testing and educational calibration.
-- `.github/workflows/deploy.yml` deploys on pushes to `development/v1.1-beta`.
+## GitHub Pages deployment
+
+Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as GitHub repository Actions secrets. The deployment workflow is configured for the `development/v1.1-beta` branch and `/learningathome/` base path; adjust the workflow and `VITE_BASE` only if the repository or deployment path changes. Enable GitHub Pages for the repository's Actions-based deployment.
+
+## Administrator setup
+
+1. Register a normal account (not an anonymous guest account).
+2. In Supabase SQL Editor, assign the administrator role to that account using its exact email:
+
+```sql
+insert into public.user_roles (user_id, role)
+select id, 'admin'
+from auth.users
+where email = 'you@example.com'
+on conflict do nothing;
+```
+
+3. Confirm exactly one account was selected before relying on the assignment. Do not expose or grant access to `user_roles` from the public client.
+4. Sign in with that account and open `#/admin`.
+
+The role table is intentionally not writable by ordinary authenticated clients. The SQL Editor/database owner is the trusted path for the initial administrator assignment. Admin page visibility is not the security boundary; database RLS and the guarded admin RPC functions enforce access.
+
+## CMS workflow
+
+Create a topic with a unique lowercase hyphenated slug. Fill in its subject, category, unit, grade associations, objectives, lesson, and questions. Save a draft first. Publishing validates the lesson, objectives, grades, question bank, answers, explanations, and prerequisites. Current publishing policy requires at least 8 practice and 8 assessment questions with valid answer keys.
+
+Unpublish and archive hide a topic from normal student discovery without deleting its historical student records. On an archived topic, the Unpublish action clears its archived state and leaves it unpublished. Discard draft removes only the saved draft.
+
+**Existing-curriculum limitation:** the five seeded topics do not all meet the 8+8 publishing threshold. They can be opened and drafted, but publishing edits to those topics requires bringing their question banks up to the current threshold. Do not remove published questions because assessment/practice history may depend on them.
+
+## JSON import and export
+
+Open a topic and expand **Export or import**. Exports include correct answers and explanations; treat exported JSON as private curriculum-authoring data. Import changes only the editor. Save and publish are separate operations. Missing question IDs are generated as UUIDs; supplied IDs must be valid UUIDs and unique within the topic. Choice answers must exactly match one of the non-empty choices; numeric answers must be valid numbers (multiple accepted values may be pipe-separated).
+
+Example shape:
+
+```json
+{
+  "name": "Halves",
+  "description": "Find half of a quantity.",
+  "difficulty": "Introductory",
+  "subject": "Mathematics",
+  "category": "Number Sense",
+  "unit": "Fractions",
+  "grades": [2],
+  "objectives": ["Identify one half", "Divide a quantity into two equal groups", "Solve simple half problems"],
+  "prerequisites": [],
+  "lesson": "A lesson of at least 200 characters goes here...",
+  "questions": [
+    {
+      "pool": "practice",
+      "kind": "number",
+      "difficulty": 1,
+      "prompt": "What is half of 8?",
+      "options": [],
+      "answer": "4",
+      "explanation": "8 divided by 2 equals 4."
+    }
+  ]
+}
+```
+
+## Verification status
+
+`npm test` covers client-side import validation. `supabase/tests/verify.sql` is a read-only structural and privilege check that must be run against a database after migrations 001-006. It does not replace end-to-end testing of administrator and student accounts. Do not treat a successful frontend build as proof that Supabase RLS or RPC behavior is correct.
